@@ -151,6 +151,67 @@ describe('ProcessManager', () => {
   });
 });
 
+describe('ProcessManager GPU release', () => {
+  function gpuSetup(gpuPids: () => Promise<number[] | null>, gpuReleaseTimeoutMs = 2000) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'llm-stack-ts-pm-'));
+    const lines: string[] = [];
+    const logger = { log: (line: string) => lines.push(line) };
+    const manager = new ProcessManager(path.join(dir, 'pid'), logger, path.join(dir, 'logs'), { gpuPids, gpuReleaseTimeoutMs, gpuPollMs: 20 });
+    return { manager, lines };
+  }
+
+  test('stop waits until the stopped process no longer holds the GPU', async () => {
+    let pid = 0;
+    let calls = 0;
+    // The driver keeps the context for three more checks after the exit.
+    const { manager, lines } = gpuSetup(async () => (++calls <= 3 ? [4242, pid] : [4242]));
+    const l = launcher({ name: 'gpu-svc', commandLine: `sleep ${uniqueSleep()}`, gpu: true });
+    pid = start(manager, l).pid;
+
+    await manager.stop(l);
+
+    expect(calls).toBe(4);
+    expect(lines.some((line) => line.startsWith('gpu-svc released the GPU after'))).toBe(true);
+  });
+
+  test('stop gives up after the release timeout and says so', async () => {
+    let pid = 0;
+    const { manager, lines } = gpuSetup(async () => [pid], 150);
+    const l = launcher({ name: 'stuck', commandLine: `sleep ${uniqueSleep()}`, exclusive: true });
+    pid = start(manager, l).pid;
+
+    const before = Date.now();
+    await manager.stop(l);
+
+    expect(Date.now() - before).toBeGreaterThanOrEqual(150);
+    expect(lines).toContain('stuck still holds the GPU after 0.15s, going on');
+    expect(manager.isActive(l)).toBe(false);
+  });
+
+  test('stop does not wait when nvidia-smi is unavailable', async () => {
+    let calls = 0;
+    const { manager, lines } = gpuSetup(async () => (calls++, null));
+    const l = launcher({ name: 'no-smi', commandLine: `sleep ${uniqueSleep()}`, gpu: true });
+    start(manager, l);
+
+    await manager.stop(l);
+
+    expect(calls).toBe(1);
+    expect(lines).toEqual([]);
+  });
+
+  test('a launcher without GPU never queries the GPU', async () => {
+    let calls = 0;
+    const { manager } = gpuSetup(async () => (calls++, []));
+    const l = launcher({ name: 'cpu', commandLine: `sleep ${uniqueSleep()}` });
+    start(manager, l);
+
+    await manager.stop(l);
+
+    expect(calls).toBe(0);
+  });
+});
+
 describe('Orchestrator with real processes', () => {
   test('reports the exit code and log tail when the process dies before becoming healthy', async () => {
     const { manager } = setup();

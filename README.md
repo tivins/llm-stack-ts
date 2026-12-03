@@ -129,6 +129,7 @@ Le format JSON reste accepté, que les launchers soient écrits en tableau (avec
 ### GPU et exclusivité
 
 - Un service **`exclusive`** arrête les autres services `exclusive` en cours avant de démarrer (typiquement : les gros modèles, ComfyUI).
+- Arrêter un service `gpu` ou `exclusive` attend que ses process n'apparaissent plus dans `nvidia-smi --query-compute-apps` (15 s au plus) : le pilote rend la VRAM un peu après la fin du process, et un `llama-server` démarré juste après la verrait occupée (son `--fit` laisserait des couches sur le CPU). Sans `nvidia-smi`, pas d'attente.
 - Un service **`gpu`** non exclusif (un petit reranker, par exemple) cohabite avec les autres tant que la somme des `vram_gb` actifs tient dans `vram_capacity_gb`.
 - Le budget est vérifié **avant** d'arrêter quoi que ce soit : un démarrage refusé laisse la stack intacte.
 - Un `llama-server` en `gpu = false` met quand même ses couches sur le GPU si `n-gpu-layers` n'est pas à `0` (réglage par défaut de llama.cpp), et cette VRAM n'est comptée nulle part. `stack validate` et `stack list` le signalent : mettez `n-gpu-layers = 0` pour rester sur le CPU, ou `gpu = true`, `exclusive = false` et son `vram_gb` pour le compter.

@@ -4,7 +4,7 @@ export { GpuBusyError, GpuLeaseLostError, InvalidLauncherError, ProcessExitedErr
 export { GpuLease, GpuLock, describeLease, formatDuration } from './GpuLock';
 export { appendGpuJournal, defaultGpuJournalDir, holderProject, readGpuJournal, summarizeGpuJournal } from './GpuJournal';
 export type { GpuJournalEntry, GpuJournalLine } from './GpuJournal';
-export { appendGpuSample, defaultGpuSamplesDir, formatGpuUsage, gpuSampleDays, MAX_SAMPLE_GAP_MS, NO_LEASE, readGpuSample, readGpuSamples, runGpuSampler, summarizeGpuUsage } from './GpuUsage';
+export { appendGpuSample, defaultGpuSamplesDir, formatGpuUsage, gpuSampleDays, MAX_SAMPLE_GAP_MS, NO_LEASE, readGpuProcessPids, readGpuSample, readGpuSamples, runGpuSampler, summarizeGpuUsage } from './GpuUsage';
 export type { GpuSample, GpuUsage, GpuUsageProject, GpuUsageRow } from './GpuUsage';
 export { DEFAULT_IDLE_MS, DEFAULT_MAX_BATCH, DEFAULT_SWITCH_AFTER_MS } from './GpuLock';
 export type { AcquireOptions, GpuLockOptions, GpuStatus, JobPriority, LeaseInfo, QueuePosition, WaitReason } from './GpuLock';
@@ -12,7 +12,7 @@ export type { LauncherStatus } from './LauncherStatus';
 export type { LauncherHealth } from './LauncherHealth';
 export type { Launcher, LauncherRemote, LlmLauncher } from './Launcher';
 export { ProcessManager } from './ProcessManager';
-export type { ProcessController, ProcessExit, StartedProcess } from './ProcessManager';
+export type { ProcessController, ProcessExit, ProcessManagerOptions, StartedProcess } from './ProcessManager';
 export { HealthChecker } from './HealthChecker';
 export { Orchestrator } from './Orchestrator';
 export type { LeaseOptions, OrchestratorGpu, StartOptions, StopOptions } from './Orchestrator';

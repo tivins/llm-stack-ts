@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.0 - 2026-12-03
+
+### Fixed
+
+- Arrêter un service `gpu` ou `exclusive` attend que ses process aient rendu le GPU (`nvidia-smi --query-compute-apps`, toutes les 250 ms, 15 s au plus, message au logger sinon). Avant, démarrer `qwen-vision` juste après l'arrêt de ComfyUI sur forge trouvait 4,3 Go encore tenus par le pilote : le `--fit` de llama-server laissait des couches sur le CPU (5 t/s au lieu de 25). Sans `nvidia-smi`, l'arrêt n'attend pas.
+- Lib : `ProcessManagerOptions` (4e argument de `ProcessManager` : `gpuPids`, `gpuReleaseTimeoutMs`, `gpuPollMs`), `readGpuProcessPids`.
+
 ## 0.15.0 - 2026-11-22
 
 ### Fixed

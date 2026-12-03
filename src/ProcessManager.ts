@@ -1,6 +1,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { constants as osConstants } from 'node:os';
 import path from 'node:path';
+import { readGpuProcessPids } from './GpuUsage';
 import type { Launcher } from './Launcher';
 import type { Logger } from './Logger';
 import { readProcStat } from './proc';
@@ -27,6 +28,15 @@ export interface ProcessController {
   logFile?(launcher: Launcher): string;
 }
 
+export interface ProcessManagerOptions {
+  /** PIDs holding a CUDA context, null when unknown (default: `nvidia-smi --query-compute-apps`). */
+  readonly gpuPids?: () => Promise<number[] | null>;
+  /** How long `stop` waits for a GPU launcher's processes to leave the GPU (default 15 s). */
+  readonly gpuReleaseTimeoutMs?: number;
+  /** Delay between two GPU checks (default 250 ms). */
+  readonly gpuPollMs?: number;
+}
+
 interface TrackedPid {
   readonly pid: number;
   /** Kernel start time (/proc/<pid>/stat field 22); absent in PID files written before 0.4.0. */
@@ -44,7 +54,14 @@ export class ProcessManager implements ProcessController {
   private readonly pidDir: string;
   private readonly logDir?: string;
 
-  constructor(pidDir: string, private readonly logger?: Logger, logDir?: string) {
+  private readonly gpuPids: () => Promise<number[] | null>;
+  private readonly gpuReleaseTimeoutMs: number;
+  private readonly gpuPollMs: number;
+
+  constructor(pidDir: string, private readonly logger?: Logger, logDir?: string, options: ProcessManagerOptions = {}) {
+    this.gpuPids = options.gpuPids ?? readGpuProcessPids;
+    this.gpuReleaseTimeoutMs = options.gpuReleaseTimeoutMs ?? 15_000;
+    this.gpuPollMs = options.gpuPollMs ?? 250;
     this.pidDir = pidDir.replace(/\/+$/, '');
     mkdirSync(this.pidDir, { recursive: true });
     if (logDir !== undefined) {
@@ -110,15 +127,46 @@ export class ProcessManager implements ProcessController {
       // process may share its group with unrelated processes (e.g. a shell).
       const group = this.readStat(pid)?.pgrp === pid;
       const isAlive = group ? () => this.isGroupAlive(pid) : () => this.isRunning(pid);
-
+      // Taken before the signal: once the processes are gone, nothing says which PIDs were theirs.
+      const pids = launcher.gpu || launcher.exclusive ? (group ? this.groupPids(pid) : [pid]) : [];
       this.signal(pid, group, 'SIGTERM');
       if (!(await this.waitUntil(() => !isAlive(), launcher.stopTimeoutSeconds * 1000))) {
         this.logger?.log(`${launcher.name} did not exit after ${launcher.stopTimeoutSeconds}s, sending SIGKILL`);
         this.signal(pid, group, 'SIGKILL');
         await this.waitUntil(() => !isAlive(), 2000);
       }
+      if (pids.length > 0) {
+        await this.waitForGpuRelease(launcher, pids);
+      }
     }
     this.removePidFile(launcher.name);
+  }
+
+  /**
+   * The driver frees a process's VRAM a moment after it exits. A service started
+   * right away (llama-server's `--fit`) would see that VRAM as used and leave layers
+   * on the CPU, so wait until none of the stopped PIDs holds a CUDA context.
+   */
+  private async waitForGpuRelease(launcher: Launcher, pids: number[]): Promise<void> {
+    const stopped = new Set(pids);
+    const startedAt = Date.now();
+    const deadline = startedAt + this.gpuReleaseTimeoutMs;
+    let waited = false;
+    for (;;) {
+      const onGpu = await this.gpuPids();
+      if (onGpu === null || !onGpu.some((pid) => stopped.has(pid))) {
+        if (waited) {
+          this.logger?.log(`${launcher.name} released the GPU after ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
+        }
+        return;
+      }
+      if (Date.now() >= deadline) {
+        this.logger?.log(`${launcher.name} still holds the GPU after ${this.gpuReleaseTimeoutMs / 1000}s, going on`);
+        return;
+      }
+      waited = true;
+      await Bun.sleep(this.gpuPollMs);
+    }
   }
 
   private resolvePid(launcher: Launcher): number | null {
@@ -272,6 +320,10 @@ export class ProcessManager implements ProcessController {
   private isRunning(pid: number): boolean {
     const stat = this.readStat(pid);
     return stat !== null && stat.state !== 'Z';
+  }
+
+  private groupPids(pgid: number): number[] {
+    return this.listPids().filter((pid) => this.readStat(pid)?.pgrp === pgid);
   }
 
   private isGroupAlive(pgid: number): boolean {

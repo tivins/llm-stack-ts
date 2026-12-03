@@ -67,6 +67,21 @@ export async function readGpuSample(): Promise<GpuSample | null> {
   }
 }
 
+/** PIDs of the processes holding a CUDA context (`nvidia-smi --query-compute-apps`); null when nvidia-smi fails. */
+export async function readGpuProcessPids(): Promise<number[] | null> {
+  try {
+    const proc = Bun.spawn(['nvidia-smi', '--query-compute-apps=pid', '--format=csv,noheader'], { stdout: 'pipe', stderr: 'ignore' });
+    const out = await new Response(proc.stdout).text();
+    if ((await proc.exited) !== 0) return null;
+    return out
+      .split('\n')
+      .map((line) => Number.parseInt(line.trim(), 10))
+      .filter((pid) => pid > 0);
+  } catch {
+    return null;
+  }
+}
+
 /** Appends to `<dir>/YYYY-MM-DD.csv`: `epoch_s,power_w,util_pct,mem_mib,temp_c`. */
 export function appendGpuSample(dir: string, sample: GpuSample): void {
   mkdirSync(dir, { recursive: true });
